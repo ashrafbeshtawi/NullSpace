@@ -3,15 +3,21 @@
 #
 # Usage: ./bin/restore-postgres.sh /var/backups/nullspace/pg-2026-05-26.sql.gz
 #
-# DESTRUCTIVE: replays the dump into the running postgres container, which
-# will overwrite any conflicting databases/roles. Requires a typed
-# confirmation (NULLSPACE_RESTORE_YES=1 skips it — restore-offsite.sh has
-# already asked). Stops every other service first so nothing holds a
-# connection or races writes against the replay, then restarts them after.
+# DESTRUCTIVE: replaces the whole cluster with the dump. The dump has no DROP
+# statements, so replaying it on top of live data would keep today's rows and
+# fail on every existing object. Instead the postgres_data volume is dropped
+# and recreated empty, then the dump is replayed into the fresh cluster.
+#
+# Requires a typed confirmation (NULLSPACE_RESTORE_YES=1 skips it —
+# restore-offsite.sh has already asked). Stops every other service first so
+# nothing holds a connection or races writes against the replay, then
+# restarts them after. Any SQL error stops the replay and the script exits
+# non-zero with the services left stopped, so a half-restored database is
+# never put back into use.
 
-set -e
+set -euo pipefail
 
-if [ -z "$1" ]; then
+if [ -z "${1:-}" ]; then
   echo "usage: $0 <path-to-pg-dump.sql.gz>" >&2
   exit 1
 fi
@@ -23,15 +29,29 @@ if [ ! -f "$DUMP" ]; then
   exit 1
 fi
 
-cd /opt/NullSpace
+PROJECT_DIR="${NULLSPACE_PROJECT_DIR:-/opt/NullSpace}"
+cd "$PROJECT_DIR"
 
-set -a
+set +u -a
 . ./.env
-set +a
+set -u +a
+
+COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-nullspace}"
+PG_VOLUME="${COMPOSE_PROJECT_NAME}_postgres_data"
+compose=(docker compose -f docker-compose.yml -f docker-compose.prod.yml)
+
+# Check the dump before anything is dropped: a corrupt or truncated file
+# must not cost the current cluster.
+echo "==> checking $DUMP"
+gzip -t "$DUMP"
+if [[ "$(gzip -dc "$DUMP" | tail -n 20)" != *"PostgreSQL database cluster dump complete"* ]]; then
+  echo "error: $DUMP is incomplete (no end marker), nothing was changed" >&2
+  exit 1
+fi
 
 if [ "${NULLSPACE_RESTORE_YES:-}" != "1" ]; then
-  echo "About to restore $DUMP into the running postgres container."
-  echo "This will OVERWRITE existing data. Type 'yes' to continue:"
+  echo "About to DROP the postgres_data volume and restore $DUMP into a fresh cluster."
+  echo "All current data in every database will be lost. Type 'yes' to continue:"
   read -r CONFIRM
   if [ "$CONFIRM" != "yes" ]; then
     echo "aborted."
@@ -43,19 +63,60 @@ fi
 # script may be running from the admin panel — stopping admin would kill
 # it). Derived at runtime so a new database consumer never has to be added
 # here by hand; a hardcoded list drifted out of sync with cluster-init.sql.
-APPS=$(docker compose ps --services --status running | grep -vxE 'postgres|traefik|admin' || true)
+APPS=$("${compose[@]}" ps --services --status running | grep -vxE 'postgres|traefik|admin' || true)
 
 echo "==> stopping services: $(echo $APPS)"
 if [ -n "$APPS" ]; then
-  docker compose stop $APPS
+  "${compose[@]}" stop $APPS
 fi
 
-echo "==> restoring dump"
-gunzip -c "$DUMP" | docker compose exec -T postgres psql -U "$POSTGRES_USER" -d postgres
+trap 'echo "error: restore FAILED — services left stopped: $(echo $APPS). Fix the cause and rerun." >&2' ERR
+
+echo "==> recreating $PG_VOLUME"
+# A volume can't be removed while a container (even a stopped one, like the
+# one-shot postgres-init) still references it.
+USERS=$(docker ps -aq --filter "volume=$PG_VOLUME")
+if [ -n "$USERS" ]; then
+  docker rm -f $USERS >/dev/null
+fi
+docker volume rm "$PG_VOLUME" >/dev/null 2>&1 || true
+"${compose[@]}" up -d --no-deps postgres
+
+# Over TCP on purpose: during first init the entrypoint runs a temporary
+# server on the unix socket only, which would look ready too early.
+echo "==> waiting for the fresh cluster"
+READY=0
+for _ in $(seq 1 60); do
+  if "${compose[@]}" exec -T postgres pg_isready -h 127.0.0.1 -U "$POSTGRES_USER" >/dev/null 2>&1; then
+    READY=1
+    break
+  fi
+  sleep 1
+done
+if [ "$READY" != "1" ]; then
+  echo "error: postgres did not come up within 60s" >&2
+  false
+fi
+
+# The fresh cluster already has the superuser role and POSTGRES_DB from
+# initdb. Drop that database so the dump recreates it with its own owner and
+# settings, and skip the dump's CREATE ROLE for the superuser — the only two
+# statements that would otherwise fail on an empty cluster.
+if [ -n "${POSTGRES_DB:-}" ] && [ "$POSTGRES_DB" != "postgres" ]; then
+  "${compose[@]}" exec -T postgres psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d postgres \
+    -c "DROP DATABASE IF EXISTS \"$POSTGRES_DB\""
+fi
+
+echo "==> replaying dump"
+gunzip -c "$DUMP" \
+  | grep -vxF -e "CREATE ROLE $POSTGRES_USER;" -e "CREATE ROLE \"$POSTGRES_USER\";" \
+  | "${compose[@]}" exec -T postgres psql -v ON_ERROR_STOP=1 -q -U "$POSTGRES_USER" -d postgres
+
+trap - ERR
 
 echo "==> restarting services"
 if [ -n "$APPS" ]; then
-  docker compose start $APPS
+  "${compose[@]}" start $APPS
 fi
 
 echo "==> done."
