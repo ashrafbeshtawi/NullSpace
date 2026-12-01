@@ -28,6 +28,8 @@ if [ ! -f "$DUMP" ]; then
   echo "error: $DUMP not found" >&2
   exit 1
 fi
+# Absolute, so a relative path still points at the same file after the cd below.
+DUMP=$(realpath -- "$DUMP")
 
 PROJECT_DIR="${NULLSPACE_PROJECT_DIR:-/opt/NullSpace}"
 cd "$PROJECT_DIR"
@@ -72,32 +74,35 @@ if [ "${NULLSPACE_RESTORE_YES:-}" != "1" ]; then
   fi
 fi
 
-# Every running service except postgres itself, traefik, and admin (this
-# script may be running from the admin panel — stopping admin would kill
-# it). Derived at runtime so a new database consumer never has to be added
-# here by hand; a hardcoded list drifted out of sync with cluster-init.sql.
-APPS=$("${compose[@]}" ps --services --status running | grep -vxE 'postgres|traefik|admin' || true)
+# Every running service except postgres, traefik and admin. postgres stays
+# up only until it is removed with its volume below. admin must keep
+# running: this script may be running inside it (admin panel), and it only
+# reaches docker through the socket, it does not mount postgres_data.
+# Derived at runtime so a new database consumer never has to be added here
+# by hand; a hardcoded list drifted out of sync with cluster-init.sql.
+# The ps runs on its own line so a compose failure aborts here (set -e)
+# instead of looking like "nothing running"; grep only exits 1 for no match.
+RUNNING=$("${compose[@]}" ps --services --status running)
+APPS=$(grep -vxE 'postgres|traefik|admin' <<<"$RUNNING" || true)
+
+# From the first stop on, every way out except the end of the script
+# (failed command, exit, a stop that fails halfway) reports the failure.
+DONE=0
+trap '[ "$DONE" = 1 ] || echo "error: restore FAILED — services left stopped: $(echo $APPS). Fix the cause and rerun." >&2' EXIT
 
 echo "==> stopping services: $(echo $APPS)"
 if [ -n "$APPS" ]; then
   "${compose[@]}" stop $APPS
 fi
 
-trap 'echo "error: restore FAILED — services left stopped: $(echo $APPS). Fix the cause and rerun." >&2' ERR
-
 echo "==> recreating $PG_VOLUME"
-# A volume can't be removed while a container (even a stopped one, like the
-# one-shot postgres-init) still references it.
-USERS=$(docker ps -aq --filter "volume=$PG_VOLUME")
-if [ -n "$USERS" ]; then
-  docker rm -f $USERS >/dev/null
-fi
+# Only the postgres service mounts the volume. Nothing else is removed: if
+# another container still references it, volume rm fails and the restore
+# stops here, rather than force-removing a container that may be running
+# this script.
+"${compose[@]}" rm -sf postgres
 if docker volume inspect "$PG_VOLUME" >/dev/null 2>&1; then
   docker volume rm "$PG_VOLUME" >/dev/null
-fi
-if docker volume inspect "$PG_VOLUME" >/dev/null 2>&1; then
-  echo "error: $PG_VOLUME still exists after removal" >&2
-  false
 fi
 "${compose[@]}" up -d --no-deps postgres
 
@@ -114,7 +119,7 @@ for _ in $(seq 1 60); do
 done
 if [ "$READY" != "1" ]; then
   echo "error: postgres did not come up within 60s" >&2
-  false
+  exit 1
 fi
 
 # Last guard before the DROP: an initdb-fresh cluster has no roles besides
@@ -123,7 +128,7 @@ EXTRA_ROLES=$("${compose[@]}" exec -T postgres psql -v ON_ERROR_STOP=1 -tA -U "$
   -c "SELECT count(*) FROM pg_roles WHERE rolname !~ '^pg_' AND rolname <> current_user")
 if [ "$EXTRA_ROLES" != "0" ]; then
   echo "error: the cluster is not fresh ($EXTRA_ROLES roles besides $POSTGRES_USER), refusing to drop $POSTGRES_DB" >&2
-  false
+  exit 1
 fi
 
 # The fresh cluster already has the superuser role and POSTGRES_DB from
@@ -140,11 +145,10 @@ gunzip -c "$DUMP" \
   | grep -vxF -e "CREATE ROLE $POSTGRES_USER;" -e "CREATE ROLE \"$POSTGRES_USER\";" \
   | "${compose[@]}" exec -T postgres psql -v ON_ERROR_STOP=1 -q -U "$POSTGRES_USER" -d postgres
 
-trap - ERR
-
 echo "==> restarting services"
 if [ -n "$APPS" ]; then
   "${compose[@]}" start $APPS
 fi
+DONE=1
 
 echo "==> done."

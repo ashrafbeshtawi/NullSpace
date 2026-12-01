@@ -159,8 +159,11 @@ cmd_full() {
     # Not `down`: this script may be running from the admin panel, and
     # stopping admin would kill it halfway (same trap restore-postgres.sh
     # avoids). traefik stays up so the panel keeps streaming output.
-    local apps
-    apps=$("${compose[@]}" ps --services --status running | grep -vxE 'admin|traefik' || true)
+    # ps on its own line: a compose failure aborts instead of reading as
+    # "nothing running"; grep only exits 1 for no match.
+    local running apps
+    running=$("${compose[@]}" ps --services --status running)
+    apps=$(grep -vxE 'admin|traefik' <<<"$running" || true)
     echo "==> stopping services: $(echo $apps)"
     if [ -n "$apps" ]; then
         "${compose[@]}" stop $apps
