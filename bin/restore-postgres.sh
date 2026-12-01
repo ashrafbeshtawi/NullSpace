@@ -49,6 +49,19 @@ if [[ "$(gzip -dc "$DUMP" | tail -n 20)" != *"PostgreSQL database cluster dump c
   exit 1
 fi
 
+# Make sure PG_VOLUME really is the volume postgres runs on before anything
+# is stopped or dropped. With a wrong name (COMPOSE_PROJECT_NAME not matching
+# the real project) the rm below would remove nothing, the old cluster would
+# come back up and the DROP DATABASE would hit live data. No postgres
+# container at all is fine: a fresh host during disaster recovery.
+if docker inspect postgres >/dev/null 2>&1; then
+  MOUNTED=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/data"}}{{.Name}}{{end}}{{end}}' postgres)
+  if [ "$MOUNTED" != "$PG_VOLUME" ]; then
+    echo "error: the postgres container runs on volume '${MOUNTED:-<none>}', expected '$PG_VOLUME' (check COMPOSE_PROJECT_NAME), nothing was changed" >&2
+    exit 1
+  fi
+fi
+
 if [ "${NULLSPACE_RESTORE_YES:-}" != "1" ]; then
   echo "About to DROP the postgres_data volume and restore $DUMP into a fresh cluster."
   echo "All current data in every database will be lost. Type 'yes' to continue:"
@@ -79,7 +92,13 @@ USERS=$(docker ps -aq --filter "volume=$PG_VOLUME")
 if [ -n "$USERS" ]; then
   docker rm -f $USERS >/dev/null
 fi
-docker volume rm "$PG_VOLUME" >/dev/null 2>&1 || true
+if docker volume inspect "$PG_VOLUME" >/dev/null 2>&1; then
+  docker volume rm "$PG_VOLUME" >/dev/null
+fi
+if docker volume inspect "$PG_VOLUME" >/dev/null 2>&1; then
+  echo "error: $PG_VOLUME still exists after removal" >&2
+  false
+fi
 "${compose[@]}" up -d --no-deps postgres
 
 # Over TCP on purpose: during first init the entrypoint runs a temporary
@@ -95,6 +114,15 @@ for _ in $(seq 1 60); do
 done
 if [ "$READY" != "1" ]; then
   echo "error: postgres did not come up within 60s" >&2
+  false
+fi
+
+# Last guard before the DROP: an initdb-fresh cluster has no roles besides
+# the superuser. Anything else means the old data is still there.
+EXTRA_ROLES=$("${compose[@]}" exec -T postgres psql -v ON_ERROR_STOP=1 -tA -U "$POSTGRES_USER" -d postgres \
+  -c "SELECT count(*) FROM pg_roles WHERE rolname !~ '^pg_' AND rolname <> current_user")
+if [ "$EXTRA_ROLES" != "0" ]; then
+  echo "error: the cluster is not fresh ($EXTRA_ROLES roles besides $POSTGRES_USER), refusing to drop $POSTGRES_DB" >&2
   false
 fi
 

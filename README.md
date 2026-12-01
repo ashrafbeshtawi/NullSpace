@@ -310,7 +310,7 @@ restore-offsite.sh full <snap>         # stop stack → restore everything → b
 
 `<snap>` is a restic snapshot id or the literal `latest`. Destructive commands prompt before proceeding; set `NULLSPACE_RESTORE_YES=1` to skip prompts for unattended use.
 
-`pg` and `full` both go through `bin/restore-postgres.sh`, which **replaces** the cluster rather than merging into it: it checks the dump (gzip + end marker) before touching anything, stops the apps, drops and recreates the `postgres_data` volume, and replays the dump with `ON_ERROR_STOP=1` under `pipefail`. Any SQL error ends the restore with a non-zero exit and leaves the apps stopped, so a half-restored database is never put back into use.
+`pg` and `full` both go through `bin/restore-postgres.sh`, which **replaces** the cluster rather than merging into it: it checks the dump (gzip + end marker) and that `postgres` really runs on `${COMPOSE_PROJECT_NAME}_postgres_data` before touching anything, stops the apps, drops and recreates the volume (aborting if it is still there afterwards or the new cluster has any role besides the superuser), and replays the dump with `ON_ERROR_STOP=1` under `pipefail`. Any SQL error ends the restore with a non-zero exit and leaves the apps stopped, so a half-restored database is never put back into use.
 
 ### Operational hygiene
 
