@@ -136,6 +136,7 @@ Paste the output as `BASIC_AUTH_USERS` in `.env`.
 - `GLITCHTIP_SECRET_KEY` — `openssl rand -hex 32`
 - `DOGECLAW_WEB_USER`, `DOGECLAW_WEB_PASSWORD` — DogeClaw login
 - `DOGECLAW_WEB_SECRET` — `openssl rand -hex 32`
+- `PORTFOLIO_APP_SECRET`, `PORTFOLIO_ADMIN_PASSWORD`, `DATENFLOW_APP_SECRET`, `DATENFLOW_ADMIN_PASSWORD` — required; compose has no fallbacks for these or for the two DogeClaw values above, and the apps refuse empty ones
 - `DOGECLAW_ADMIN_DATABASE_URL` — full-access connection string
 - `DOGECLAW_DATABASE_URL` — restricted connection string (use `dogeclaw` user in prod)
 - `DOGECLAW_TELEGRAM_MODE` — `polling` (dev) or `webhook` (prod)
@@ -252,7 +253,7 @@ DogeClaw upgrades happen by bumping the image tag in `docker-compose.yml` (e.g. 
 
 Ollama is not redeployed automatically — start it manually on the VPS when needed.
 
-Mockingbird (`ghcr.io/ashrafbeshtawi/mocking-bird:latest`), like telebot, portfolio and datenflow, is pulled from GHCR and carries the `com.centurylinklabs.watchtower.enable=true` label — watchtower picks up new upstream images within the hour, no NullSpace push needed.
+Mockingbird (`ghcr.io/ashrafbeshtawi/mocking-bird:latest`), like telebot, portfolio and datenflow, is pulled from GHCR and carries the `com.centurylinklabs.watchtower.enable=true` label — watchtower picks up new upstream images within about a minute, no NullSpace push needed.
 
 ## Backups
 
@@ -329,9 +330,21 @@ restore-offsite.sh full <snap>         # stop stack → restore everything → b
 
 `<snap>` is a restic snapshot id or the literal `latest`. Destructive commands prompt before proceeding; set `NULLSPACE_RESTORE_YES=1` to skip prompts for unattended use.
 
+`pg` and `full` both go through `bin/restore-postgres.sh`, which **replaces** the cluster rather than merging into it: it checks the dump (gzip + end marker) and that `postgres` really runs on `${COMPOSE_PROJECT_NAME}_postgres_data` before touching anything, stops the apps, drops and recreates the volume (aborting if it is still there afterwards or the new cluster has any role besides the superuser), and replays the dump with `ON_ERROR_STOP=1` under `pipefail`. Any SQL error ends the restore with a non-zero exit and leaves the apps stopped, so a half-restored database is never put back into use.
+
 ### Operational hygiene
 
 - **Quarterly restore drill** — restore `latest` to a scratch directory and `gunzip -t` the dump. A backup you've never restored is hope, not insurance.
+- **Dry run of the replay** — the drill above only proves the file is readable. To prove it replays cleanly without touching prod, load it into a throwaway container on any machine with Docker:
+  ```bash
+  docker run -d --name pg-drill -e POSTGRES_USER=nullspace -e POSTGRES_PASSWORD=drill -e POSTGRES_DB=postgres postgres:16-alpine
+  sleep 10
+  gunzip -c pg-YYYY-MM-DD.sql.gz | grep -vxF 'CREATE ROLE nullspace;' \
+    | docker exec -i pg-drill psql -v ON_ERROR_STOP=1 -q -U nullspace -d postgres
+  docker exec pg-drill psql -U nullspace -d postgres -c '\l'   # every app database is there
+  docker rm -f pg-drill
+  ```
+  Use your `POSTGRES_USER` in place of `nullspace`. Exit code 0 and the expected databases mean the dump restores.
 - **Heartbeat monitoring** — point an Uptime Kuma "Push" monitor at the `BACKUP_HEARTBEAT_URL`. If the daily run fails or the VPS is down, you find out within the hour instead of months later.
 - **Log rotation** — `/etc/logrotate.d/nullspace` rotates `/var/log/nullspace-*.log` weekly.
 

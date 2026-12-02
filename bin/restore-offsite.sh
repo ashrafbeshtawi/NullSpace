@@ -94,8 +94,8 @@ cmd_pg() {
     fi
 
     echo "Found dump: $dump"
-    echo "WARNING: pg_dumpall replay will recreate databases and roles."
-    echo "         Existing data in the running postgres container will be lost."
+    echo "WARNING: the postgres_data volume is dropped and recreated from this dump."
+    echo "         All current data in every database will be lost."
     confirm "Restore this dump into the running postgres container?"
 
     # Same replay as the local path — restore-postgres.sh stops every other
@@ -139,7 +139,7 @@ cmd_full() {
     echo "  1. Stop every service except admin and traefik"
     echo "  2. Restore .env (overwriting current)"
     echo "  3. Recreate and restore named volumes: ${VOLUMES[*]}"
-    echo "  4. Bring postgres up and replay the latest pg dump in the snapshot"
+    echo "  4. Recreate the postgres_data volume and replay the latest pg dump in the snapshot"
     echo "  5. Bring the rest of the stack up, admin last"
     confirm
 
@@ -159,8 +159,11 @@ cmd_full() {
     # Not `down`: this script may be running from the admin panel, and
     # stopping admin would kill it halfway (same trap restore-postgres.sh
     # avoids). traefik stays up so the panel keeps streaming output.
-    local apps
-    apps=$("${compose[@]}" ps --services --status running | grep -vxE 'admin|traefik' || true)
+    # ps on its own line: a compose failure aborts instead of reading as
+    # "nothing running"; grep only exits 1 for no match.
+    local running apps
+    running=$("${compose[@]}" ps --services --status running)
+    apps=$(grep -vxE 'admin|traefik' <<<"$running" || true)
     echo "==> stopping services: $(echo $apps)"
     if [ -n "$apps" ]; then
         "${compose[@]}" stop $apps
@@ -183,21 +186,14 @@ cmd_full() {
         restore_volume "$VOL_SHORT" "$target"
     done
 
-    echo "==> bringing postgres up"
-    "${compose[@]}" up -d postgres
-    # Wait until postgres reports healthy.
-    for _ in $(seq 1 30); do
-        if "${compose[@]}" exec -T postgres pg_isready -U "$POSTGRES_USER" >/dev/null 2>&1; then
-            break
-        fi
-        sleep 1
-    done
-
+    # Same path as `pg`: restore-postgres.sh checks the dump, recreates the
+    # postgres_data volume empty and replays with ON_ERROR_STOP, so a failed
+    # replay stops the full restore here instead of bringing apps up on it.
     local dump
     dump=$(find "$target/var/backups/nullspace" -name 'pg-*.sql.gz' 2>/dev/null | sort | tail -1)
     if [ -n "$dump" ]; then
-        echo "==> replaying $dump"
-        gunzip -c "$dump" | "${compose[@]}" exec -T postgres psql -U "$POSTGRES_USER" -d postgres
+        echo "==> restoring postgres from $dump"
+        NULLSPACE_RESTORE_YES=1 "$PROJECT_DIR/bin/restore-postgres.sh" "$dump"
     else
         echo "    no pg dump in snapshot — skipping postgres restore"
     fi
