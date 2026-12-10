@@ -393,8 +393,10 @@ services:
   # Source: github.com/ashrafbeshtawi/Mocking-Bird. Prebuilt multi-arch image
   # from GHCR; connects to its own `mockingbird` database (provisioned by
   # postgres-init) and runs its own SQL migrations on every start. An unset
-  # OAuth provider only disables that login button; unset Cloudinary vars
-  # only disable media upload.
+  # OAuth provider only disables that login button. Uploaded media lives in
+  # the mockingbird_media volume and is served from mockingbird.${DOMAIN}
+  # (TikTok pulls it from there); the app deletes unreferenced files itself.
+  # Cloudinary is only read for media uploaded before the switch.
   mockingbird:
     image: ghcr.io/ashrafbeshtawi/mocking-bird:latest
     container_name: mockingbird
@@ -425,6 +427,11 @@ services:
       - WEBHOOK_SECRET=${MOCKINGBIRD_WEBHOOK_SECRET}
       # Error reporting to GlitchTip; empty = disabled in the app.
       - SENTRY_DSN=${MOCKINGBIRD_SENTRY_DSN:-}
+      # Uploaded media store, one file per upload. Single volume, so
+      # mockingbird must stay a single container.
+      - MEDIA_DIR=/data/media
+    volumes:
+      - mockingbird_media:/data/media
     depends_on:
       postgres-init:
         condition: service_completed_successfully
@@ -452,3 +459,4 @@ volumes:
   ollama_data:
   agent_workspace:
   dbgate_data:
+  mockingbird_media:
