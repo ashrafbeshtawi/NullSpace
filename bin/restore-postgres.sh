@@ -148,9 +148,11 @@ gunzip -c "$DUMP" \
 # A dump taken before per-app roles existed recreates every object owned by
 # the superuser, which the apps (now logging in as their own roles) can't
 # use. cluster-init.sql re-creates the roles, re-syncs their passwords from
-# .env and hands each app's objects back to its role.
+# .env and hands each app's objects back to its role. Through the prod
+# compose like every other call here, so its ${<APP>_DB_PASSWORD:?} guard
+# applies and a missing password can never re-sync a role to empty.
 echo "==> re-applying cluster roles + ownership (postgres-init)"
-docker compose run --rm --no-deps postgres-init
+"${compose[@]}" run --rm --no-deps postgres-init
 
 echo "==> restarting services"
 if [ -n "$APPS" ]; then
