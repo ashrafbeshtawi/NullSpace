@@ -43,6 +43,7 @@ COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-nullspace}"
 #   portainer_data → re-configurable in minutes
 #   postgres_data  → handled by the pg_dump path, not raw-tarred (pg dump is
 #                    more portable across major versions and smaller).
+#   mockingbird_media → short-lived post media, deliberately not backed up
 #   garage_meta, garage_data → object storage for files the apps keep for a
 #                    limited time; the lifecycle rules delete them anyway.
 VOLUMES=(agent_workspace uptime_kuma_data letsencrypt)

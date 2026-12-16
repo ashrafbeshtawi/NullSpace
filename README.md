@@ -302,6 +302,7 @@ Explicitly **not** backed up — recoverable by other means:
 - `ollama_data` (re-pull models via `ollama pull`)
 - `redis_data` (cache)
 - `portainer_data` (reconfigure in minutes)
+- `mockingbird_media` (uploaded post media; short-lived, Mockingbird deletes files no draft or retryable post uses after a few days)
 - `garage_meta`, `garage_data` (object storage for files the apps keep for a limited time; lifecycle rules delete them anyway)
 - Source code / container images (already on GitHub / GHCR)
 
