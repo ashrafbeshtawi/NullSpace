@@ -117,9 +117,12 @@ services:
       - MOCKINGBIRD_S3_SECRET_ACCESS_KEY=${MOCKINGBIRD_S3_SECRET_ACCESS_KEY}
     volumes:
       - ./scripts/garage-buckets.json:/buckets.json:ro
+    # service_started, not service_healthy: init.sh waits up to 60 s for the
+    # admin API itself. A failed health wait would stop `docker compose up`
+    # before the services that wait for postgres-init have started.
     depends_on:
       garage:
-        condition: service_healthy
+        condition: service_started
     networks:
       - internal
     restart: "no"
