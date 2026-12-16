@@ -30,9 +30,14 @@ jobs:
         # compose), so fill throwaway values for the smoke test.
         run: |
           cp .env.example .env
-          for VAR in DOGECLAW_WEB_PASSWORD DOGECLAW_WEB_SECRET PORTFOLIO_APP_SECRET PORTFOLIO_ADMIN_PASSWORD DATENFLOW_APP_SECRET DATENFLOW_ADMIN_PASSWORD; do
+          for VAR in DOGECLAW_WEB_PASSWORD DOGECLAW_WEB_SECRET PORTFOLIO_APP_SECRET PORTFOLIO_ADMIN_PASSWORD DATENFLOW_APP_SECRET DATENFLOW_ADMIN_PASSWORD GARAGE_ADMIN_TOKEN; do
             sed -i "s|^${VAR}=\$|${VAR}=$(openssl rand -hex 16)|" .env
           done
+          # Garage checks the formats: a 32-byte hex RPC secret, "GK" + 24 hex
+          # for a key id, 32-byte hex for its secret.
+          sed -i "s|^GARAGE_RPC_SECRET=\$|GARAGE_RPC_SECRET=$(openssl rand -hex 32)|" .env
+          sed -i "s|^MOCKINGBIRD_S3_ACCESS_KEY_ID=\$|MOCKINGBIRD_S3_ACCESS_KEY_ID=GK$(openssl rand -hex 12)|" .env
+          sed -i "s|^MOCKINGBIRD_S3_SECRET_ACCESS_KEY=\$|MOCKINGBIRD_S3_SECRET_ACCESS_KEY=$(openssl rand -hex 32)|" .env
 
       - name: Validate compose config
         # Quick syntax + interpolation check before pulling anything heavy.
@@ -61,26 +66,30 @@ jobs:
           docker compose logs postgres
           exit 1
 
-      - name: Wait for postgres-init to complete
+      - name: Wait for postgres-init and garage-init to complete
         run: |
-          # Bounded wait — postgres-init exits in <2s on a healthy cluster.
-          for i in $(seq 1 24); do
-            STATE=$(docker inspect -f '{{.State.Status}}' postgres-init 2>/dev/null || echo missing)
-            EXIT=$(docker inspect -f '{{.State.ExitCode}}' postgres-init 2>/dev/null || echo missing)
-            if [ "$STATE" = "exited" ]; then
-              if [ "$EXIT" = "0" ]; then
-                echo "postgres-init completed successfully"
-                exit 0
+          # Bounded wait — postgres-init exits in <2s on a healthy cluster,
+          # garage-init a few seconds after garage starts.
+          for C in postgres-init garage-init; do
+            for i in $(seq 1 24); do
+              STATE=$(docker inspect -f '{{.State.Status}}' "$C" 2>/dev/null || echo missing)
+              EXIT=$(docker inspect -f '{{.State.ExitCode}}' "$C" 2>/dev/null || echo missing)
+              if [ "$STATE" = "exited" ]; then
+                if [ "$EXIT" = "0" ]; then
+                  echo "$C completed successfully"
+                  docker logs "$C"
+                  continue 2
+                fi
+                echo "::error::$C exited with code $EXIT"
+                docker logs "$C"
+                exit 1
               fi
-              echo "::error::postgres-init exited with code $EXIT"
-              docker logs postgres-init
-              exit 1
-            fi
-            sleep 5
+              sleep 5
+            done
+            echo "::error::$C never completed"
+            docker logs "$C"
+            exit 1
           done
-          echo "::error::postgres-init never completed"
-          docker logs postgres-init
-          exit 1
 
       - name: Settle (give app services time to finish starting)
         run: sleep 15
@@ -139,6 +148,30 @@ jobs:
             esac
           done
           exit $FAIL
+
+      - name: S3 round trip through Traefik
+        # Garage answers every unsigned request with 403, so the probe above
+        # can't cover s3.localhost. A signed upload and download with the
+        # mockingbird key proves the route, the key garage-init imported and
+        # its permission on the bucket.
+        run: |
+          KEY_ID=$(sed -n 's/^MOCKINGBIRD_S3_ACCESS_KEY_ID=//p' .env)
+          KEY_SECRET=$(sed -n 's/^MOCKINGBIRD_S3_SECRET_ACCESS_KEY=//p' .env)
+          URL="http://s3.localhost:8000/mockingbird-media/ci-probe.txt"
+          S3="curl -fsS --max-time 30 --resolve s3.localhost:8000:127.0.0.1 --aws-sigv4 aws:amz:garage:s3 --user ${KEY_ID}:${KEY_SECRET}"
+          echo "ci round trip" > /tmp/ci-probe.txt
+          $S3 -T /tmp/ci-probe.txt "$URL"
+          BODY=$($S3 "$URL")
+          if [ "$BODY" != "ci round trip" ]; then
+            echo "::error::signed download returned: $BODY"
+            exit 1
+          fi
+          CODE=$(curl -s -o /dev/null -w '%{http_code}' --resolve s3.localhost:8000:127.0.0.1 "$URL")
+          if [ "$CODE" != "403" ]; then
+            echo "::error::unsigned download returned $CODE, expected 403"
+            exit 1
+          fi
+          echo "✓ s3.localhost: signed upload and download work, unsigned download → 403"
 
       - name: Scan logs for fatal patterns (informational)
         # Warn-only — false positives easy. Useful for spotting noisy
