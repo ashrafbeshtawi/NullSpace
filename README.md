@@ -47,6 +47,7 @@ All public hostnames derive from `${DOMAIN}` in `.env` (default `datenflow.de`).
 | Admin Panel | `admin.${DOMAIN}` | Dashboard linking all services (basic auth) |
 | Traefik | `traefik.${DOMAIN}` | Reverse proxy dashboard (basic auth) |
 | Portainer | `portainer.${DOMAIN}` | Docker management UI |
+| Garage | `s3.${DOMAIN}` | S3-compatible object storage for files the apps keep for a limited time (see [Object storage](#object-storage-garage)) |
 
 ### Monitoring
 | Service | URL | Description |
@@ -63,6 +64,53 @@ Public sign-up is off (`ENABLE_USER_REGISTRATION=False`, `ENABLE_ORGANIZATION_CR
 |---------|-------------|
 | PostgreSQL 16 | Shared database |
 | Redis 7 | Shared cache/queue |
+
+## Object storage (Garage)
+
+[Garage](https://garagehq.deuxfleurs.fr/) is a small S3-compatible object store. Apps use it for files they keep for a limited time, for example uploaded media that a social network fetches later. It runs as one node with one copy of each file (`services/garage/garage.toml`).
+
+```
+app ──S3 (key from .env)──▶ garage:3900 ──▶ garage_data volume
+                                 ▲
+TikTok / Instagram ──presigned link──▶ s3.${DOMAIN} (Traefik)
+garage-init ──admin API, on every `up`──▶ buckets, keys, quotas, lifecycle rules
+```
+
+### Buckets
+
+`scripts/garage-buckets.json` lists the buckets. `garage-init` applies the list on every `docker compose up`, like `postgres-init` for databases:
+
+```json
+{ "bucket": "mockingbird-media", "keyEnv": "MOCKINGBIRD_S3", "expireDays": 7, "maxSizeGiB": 50 }
+```
+
+For each entry it creates the bucket, imports the key from `<keyEnv>_ACCESS_KEY_ID` / `<keyEnv>_SECRET_ACCESS_KEY` in `.env`, gives that key read and write access to the bucket, sets the size quota and the lifecycle rules: files are deleted `expireDays` after upload (leave it out to keep them), unfinished multipart uploads after one day. Removing an entry does not delete its bucket or key.
+
+**Add a bucket:**
+1. Add an entry to `scripts/garage-buckets.json`.
+2. Generate the key into `.env`: `<APP>_S3_ACCESS_KEY_ID=GK$(openssl rand -hex 12)` and `<APP>_S3_SECRET_ACCESS_KEY=$(openssl rand -hex 32)`.
+3. Pass both to `garage-init` and to the app in `docker-compose.yml`.
+4. Redeploy.
+
+### Client settings
+
+| Setting | Value |
+|---------|-------|
+| Endpoint | `http://garage:3900` inside the Docker network, `https://s3.${DOMAIN}` from outside |
+| Region | `garage` |
+| Addressing | path-style (`forcePathStyle: true` in the AWS JS SDK) |
+| Credentials | the app's `<APP>_S3_ACCESS_KEY_ID` / `<APP>_S3_SECRET_ACCESS_KEY` |
+
+Nothing is public. Every request needs the key's signature, so an app hands out files as presigned links. Create them with the `https://s3.${DOMAIN}` endpoint, because the signature covers the host. They can last at most 7 days, so create them when a link is needed, not when the file is uploaded.
+
+### Administration
+
+`docker exec garage /garage <command>`, for example `bucket list`, `bucket info mockingbird-media`, `key list`. Change buckets through `scripts/garage-buckets.json` rather than by hand, so the next deploy keeps the change.
+
+Limits to know:
+- One node, one copy. The volumes are not backed up (see [Backups](#backups)); use Garage only for files that may be lost.
+- A lifecycle rule deletes a file after `expireDays` even if the app still refers to it.
+- A key's secret can't change. To rotate one, delete the key (`docker exec garage /garage key delete --yes <key id>`), put the new secret in `.env` and redeploy; `garage-init` stops with that hint if the secrets differ.
 
 ## DogeClaw Agent
 
@@ -123,6 +171,7 @@ Paste the output as `BASIC_AUTH_USERS` in `.env`.
 - `DOGECLAW_ADMIN_DATABASE_URL` — full-access connection string
 - `DOGECLAW_DATABASE_URL` — restricted connection string (use `dogeclaw` user in prod)
 - `DOGECLAW_TELEGRAM_MODE` — `polling` (dev) or `webhook` (prod)
+- `GARAGE_RPC_SECRET` (`openssl rand -hex 32`), `GARAGE_ADMIN_TOKEN` (`openssl rand -base64 32`) and one key pair per bucket, e.g. `MOCKINGBIRD_S3_ACCESS_KEY_ID` / `MOCKINGBIRD_S3_SECRET_ACCESS_KEY` — required; see [Object storage](#object-storage-garage) for the key formats
 
 ### 4. DNS
 
@@ -253,6 +302,7 @@ Explicitly **not** backed up — recoverable by other means:
 - `ollama_data` (re-pull models via `ollama pull`)
 - `redis_data` (cache)
 - `portainer_data` (reconfigure in minutes)
+- `garage_meta`, `garage_data` (object storage for files the apps keep for a limited time; lifecycle rules delete them anyway)
 - Source code / container images (already on GitHub / GHCR)
 
 ### Layer 1 — local dumps
@@ -350,9 +400,12 @@ NullSpace/
 │   ├── shell.sh                    # docker compose exec wrapper
 │   └── fix-docker-api.sh           # one-shot Docker 26+ min-API-version workaround
 ├── scripts/
-│   └── cluster-init.sql            # Idempotent CREATE DATABASE statements run by postgres-init
+│   ├── cluster-init.sql            # Idempotent CREATE DATABASE statements run by postgres-init
+│   └── garage-buckets.json         # Buckets, keys, quotas and lifecycle rules applied by garage-init
 └── services/
     ├── admin/                      # PHP dashboard + ops buttons (deploy / backup / .env editor / etc.)
+    ├── garage/                     # Garage config (single node, secrets from .env)
+    ├── garage-init/                # Applies garage-buckets.json through Garage's admin API
     └── ollama/                     # Ollama LLM container (manual start)
 ```
 
