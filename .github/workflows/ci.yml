@@ -69,7 +69,7 @@ jobs:
       - name: Wait for postgres-init and garage-init to complete
         run: |
           # Bounded wait — postgres-init exits in <2s on a healthy cluster,
-          # garage-init a few seconds after garage reports healthy.
+          # garage-init a few seconds after garage starts.
           for C in postgres-init garage-init; do
             for i in $(seq 1 24); do
               STATE=$(docker inspect -f '{{.State.Status}}' "$C" 2>/dev/null || echo missing)
