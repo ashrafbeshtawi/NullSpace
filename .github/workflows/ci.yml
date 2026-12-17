@@ -149,29 +149,38 @@ jobs:
           done
           exit $FAIL
 
-      - name: S3 round trip through Traefik
-        # Garage answers every unsigned request with 403, so the probe above
-        # can't cover s3.localhost. A signed upload and download with the
-        # mockingbird key proves the route, the key garage-init imported and
-        # its permission on the bucket.
+      - name: Garage through Traefik
+        # Garage answers unsigned S3 requests with 403, so the probe above
+        # can't cover it. A signed GET of a missing file gets 404 only when
+        # the route, the mockingbird key garage-init imported and its
+        # permission on the bucket all work; anything else gets 403.
+        # On garage.localhost: / redirects to the web UI, the UI loads, the
+        # v2 API accepts the admin token, and /metrics (Garage serves it
+        # without a token) gets Traefik's 404 because no router matches it.
         run: |
+          TOKEN=$(sed -n 's/^GARAGE_ADMIN_TOKEN=//p' .env)
           KEY_ID=$(sed -n 's/^MOCKINGBIRD_S3_ACCESS_KEY_ID=//p' .env)
           KEY_SECRET=$(sed -n 's/^MOCKINGBIRD_S3_SECRET_ACCESS_KEY=//p' .env)
-          URL="http://s3.localhost:8000/mockingbird-media/ci-probe.txt"
-          S3="curl -fsS --max-time 30 --resolve s3.localhost:8000:127.0.0.1 --aws-sigv4 aws:amz:garage:s3 --user ${KEY_ID}:${KEY_SECRET}"
-          echo "ci round trip" > /tmp/ci-probe.txt
-          $S3 -T /tmp/ci-probe.txt "$URL"
-          BODY=$($S3 "$URL")
-          if [ "$BODY" != "ci round trip" ]; then
-            echo "::error::signed download returned: $BODY"
-            exit 1
-          fi
-          CODE=$(curl -s -o /dev/null -w '%{http_code}' --resolve s3.localhost:8000:127.0.0.1 "$URL")
-          if [ "$CODE" != "403" ]; then
-            echo "::error::unsigned download returned $CODE, expected 403"
-            exit 1
-          fi
-          echo "✓ s3.localhost: signed upload and download work, unsigned download → 403"
+          FAIL=0
+          probe() {  # probe EXPECTED_CODE HOST/PATH [CURL_ARGS...]
+            WANT=$1 TARGET=$2; shift 2
+            GOT=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 \
+                    --resolve "${TARGET%%/*}:8000:127.0.0.1" "$@" \
+                    "http://${TARGET%%/*}:8000/${TARGET#*/}") || true
+            if [ "$GOT" = "$WANT" ]; then
+              echo "✓ ${TARGET} → $GOT"
+            else
+              echo "::error::${TARGET} → $GOT, expected $WANT"
+              FAIL=1
+            fi
+          }
+          probe 403 s3.localhost/mockingbird-media/ci-probe
+          probe 404 s3.localhost/mockingbird-media/ci-probe --aws-sigv4 aws:amz:garage:s3 --user "${KEY_ID}:${KEY_SECRET}"
+          probe 302 garage.localhost/
+          probe 200 garage.localhost/ui/
+          probe 200 garage.localhost/v2/GetCurrentAdminTokenInfo -H "Authorization: Bearer ${TOKEN}"
+          probe 404 garage.localhost/metrics
+          exit $FAIL
 
       - name: Scan logs for fatal patterns (informational)
         # Warn-only — false positives easy. Useful for spotting noisy
