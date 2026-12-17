@@ -173,6 +173,31 @@ jobs:
           fi
           echo "✓ s3.localhost: signed upload and download work, unsigned download → 403"
 
+      - name: Garage web UI through Traefik
+        # / redirects to the UI, the UI loads, the v2 API accepts the admin
+        # token, and /metrics (Garage serves it without a token) gets
+        # Traefik's 404 because the router does not match it.
+        run: |
+          TOKEN=$(sed -n 's/^GARAGE_ADMIN_TOKEN=//p' .env)
+          FAIL=0
+          probe() {  # probe EXPECTED_CODE URL_PATH [CURL_ARGS...]
+            WANT=$1 URL_PATH=$2; shift 2
+            GOT=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 \
+                    --resolve garage.localhost:8000:127.0.0.1 "$@" \
+                    "http://garage.localhost:8000${URL_PATH}") || true
+            if [ "$GOT" = "$WANT" ]; then
+              echo "✓ garage.localhost${URL_PATH} → $GOT"
+            else
+              echo "::error::garage.localhost${URL_PATH} → $GOT, expected $WANT"
+              FAIL=1
+            fi
+          }
+          probe 302 /
+          probe 200 /ui/
+          probe 200 /v2/GetCurrentAdminTokenInfo -H "Authorization: Bearer ${TOKEN}"
+          probe 404 /metrics
+          exit $FAIL
+
       - name: Scan logs for fatal patterns (informational)
         # Warn-only — false positives easy. Useful for spotting noisy
         # startup errors that don't crash the container but signal trouble.
