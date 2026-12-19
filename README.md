@@ -47,8 +47,7 @@ All public hostnames derive from `${DOMAIN}` in `.env` (default `datenflow.de`).
 | Admin Panel | `admin.${DOMAIN}` | Dashboard linking all services (basic auth) |
 | Traefik | `traefik.${DOMAIN}` | Reverse proxy dashboard (basic auth) |
 | Portainer | `portainer.${DOMAIN}` | Docker management UI |
-| Garage | `s3.${DOMAIN}` | S3-compatible object storage for files the apps keep for a limited time (see [Object storage](#object-storage-garage)) |
-| Garage Web Admin | `garage.${DOMAIN}` | Garage's built-in UI for buckets, keys and the cluster (login with the admin token) |
+| Garage Web Admin | `garage.${DOMAIN}` | Garage's built-in UI for buckets, keys and the cluster (login with the admin token, see [Object storage](#object-storage-garage)) |
 
 ### Monitoring
 | Service | URL | Description |
@@ -71,9 +70,8 @@ Public sign-up is off (`ENABLE_USER_REGISTRATION=False`, `ENABLE_ORGANIZATION_CR
 [Garage](https://garagehq.deuxfleurs.fr/) is a small S3-compatible object store. Apps use it for files they keep for a limited time, for example uploaded media that a social network fetches later. It runs as one node with one copy of each file (`services/garage/garage.toml`).
 
 ```
+TikTok / Instagram ──▶ mockingbird.${DOMAIN}/media/<id>.<ext> ──▶ app
 app ──S3 (key from .env)──▶ garage:3900 ──▶ garage_data volume
-                                 ▲
-TikTok / Instagram ──presigned link──▶ s3.${DOMAIN} (Traefik)
 garage-init ──admin API, on every `up`──▶ buckets, keys, quotas, lifecycle rules
 ```
 
@@ -82,7 +80,7 @@ garage-init ──admin API, on every `up`──▶ buckets, keys, quotas, lifec
 `scripts/garage-buckets.json` lists the buckets. `garage-init` applies the list on every `docker compose up`, like `postgres-init` for databases:
 
 ```json
-{ "bucket": "mockingbird-media", "keyEnv": "MOCKINGBIRD_S3", "expireDays": 7, "maxSizeGiB": 50 }
+{ "bucket": "mockingbird-media", "keyEnv": "MOCKINGBIRD_S3", "maxSizeGiB": 50 }
 ```
 
 For each entry it creates the bucket, imports the key from `<keyEnv>_ACCESS_KEY_ID` / `<keyEnv>_SECRET_ACCESS_KEY` in `.env`, gives that key read and write access to the bucket, sets the size quota and the lifecycle rules: files are deleted `expireDays` after upload (leave it out to keep them), unfinished multipart uploads after one day. Removing an entry does not delete its bucket or key.
@@ -97,12 +95,12 @@ For each entry it creates the bucket, imports the key from `<keyEnv>_ACCESS_KEY_
 
 | Setting | Value |
 |---------|-------|
-| Endpoint | `http://garage:3900` inside the Docker network, `https://s3.${DOMAIN}` from outside |
+| Endpoint | `http://garage:3900`, inside the Docker network only |
 | Region | `garage` |
 | Addressing | path-style (`forcePathStyle: true` in the AWS JS SDK) |
 | Credentials | the app's `<APP>_S3_ACCESS_KEY_ID` / `<APP>_S3_SECRET_ACCESS_KEY` |
 
-Nothing is public. Every request needs the key's signature, so an app hands out files as presigned links. Create them with the `https://s3.${DOMAIN}` endpoint, because the signature covers the host. They can last at most 7 days, so create them when a link is needed, not when the file is uploaded.
+The S3 port has no public route. An app takes uploads and serves files through its own routes, so it decides who may upload, and links point to its own domain. Mockingbird does this at `mockingbird.${DOMAIN}/media/<id>.<ext>` (TikTok only pulls from verified domains).
 
 ### Administration
 
@@ -114,7 +112,7 @@ Change buckets through `scripts/garage-buckets.json`, not in the UI or the CLI, 
 
 Limits to know:
 - One node, one copy. The volumes are not backed up (see [Backups](#backups)); use Garage only for files that may be lost.
-- A lifecycle rule deletes a file after `expireDays` even if the app still refers to it.
+- A lifecycle rule deletes a file after `expireDays` even if the app still refers to it. `mockingbird-media` has none: Mockingbird keeps files that drafts still use and deletes the rest itself.
 - A key's secret can't change. To rotate one, delete the key (`docker exec garage /garage key delete --yes <key id>`), put the new secret in `.env` and redeploy; `garage-init` stops with that hint if the secrets differ.
 
 ## DogeClaw Agent
@@ -247,7 +245,6 @@ Add to `/etc/hosts`:
 127.0.0.1  status.localhost
 127.0.0.1  errors.localhost
 127.0.0.1  mockingbird.localhost
-127.0.0.1  s3.localhost
 127.0.0.1  garage.localhost
 ```
 
