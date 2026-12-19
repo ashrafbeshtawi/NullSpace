@@ -106,7 +106,7 @@ Nothing is public. Every request needs the key's signature, so an app hands out 
 
 ### Administration
 
-`https://garage.${DOMAIN}` (dev: `http://garage.localhost:8000`) opens Garage's built-in web UI. Log in with `GARAGE_ADMIN_TOKEN` from `.env`, or create a token with fewer rights and an expiry date on its *Admin tokens* page. The UI has no basic auth in front, because it sends the token as `Authorization: Bearer` and the browser then sends no basic auth credentials. The token is the only protection, so keep it long and random. Only `/`, `/ui/` and `/v2/` are routed; the metrics endpoint stays internal.
+`https://garage.${DOMAIN}` (dev: `http://garage.localhost:8000`) opens Garage's built-in web UI. Log in with `GARAGE_ADMIN_TOKEN` from `.env`, or create a token with fewer rights and an expiry date on its *Admin tokens* page. The UI has no basic auth in front, because it sends the token as `Authorization: Bearer` and the browser then sends no basic auth credentials. The token is the only protection, so keep it long and random. The metrics endpoint requires a token (`metrics_require_token` in `services/garage/garage.toml`).
 
 On the server: `docker exec garage /garage <command>`, for example `bucket list`, `bucket info mockingbird-media`, `key list`.
 

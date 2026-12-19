@@ -54,7 +54,7 @@ services:
       - "traefik.http.routers.garage.entrypoints=web"
       - "traefik.http.routers.garage.service=garage"
       - "traefik.http.services.garage.loadbalancer.server.port=3900"
-      - "traefik.http.routers.garage-admin.rule=Host(`garage.localhost`) && (Path(`/`) || PathPrefix(`/ui/`) || PathPrefix(`/v2/`))"
+      - "traefik.http.routers.garage-admin.rule=Host(`garage.localhost`)"
       - "traefik.http.routers.garage-admin.entrypoints=web"
       - "traefik.http.routers.garage-admin.service=garage-admin"
 
