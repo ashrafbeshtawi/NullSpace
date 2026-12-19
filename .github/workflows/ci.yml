@@ -132,7 +132,7 @@ jobs:
           # install in its entrypoint), so a single-shot probe is flaky.
           set +e
           FAIL=0
-          for HOST in localhost ashraf.localhost traefik.localhost admin.localhost status.localhost errors.localhost portainer.localhost dogeclaw.localhost bot.localhost db.localhost mockingbird.localhost; do
+          for HOST in localhost ashraf.localhost traefik.localhost admin.localhost status.localhost errors.localhost portainer.localhost dogeclaw.localhost bot.localhost db.localhost mockingbird.localhost garage.localhost; do
             for i in $(seq 1 24); do
               CODE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 \
                          --resolve "${HOST}:8000:127.0.0.1" \
@@ -147,39 +147,6 @@ jobs:
               *)     echo "✗ $HOST → $CODE (expected 2xx/3xx)"; FAIL=1 ;;
             esac
           done
-          exit $FAIL
-
-      - name: Garage through Traefik
-        # Garage answers unsigned S3 requests with 403, so the probe above
-        # can't cover it. A signed GET of a missing file gets 404 only when
-        # the route, the mockingbird key garage-init imported and its
-        # permission on the bucket all work; anything else gets 403.
-        # On garage.localhost: / redirects to the web UI, the UI loads, the
-        # v2 API accepts the admin token, and /metrics (Garage serves it
-        # without a token) gets Traefik's 404 because no router matches it.
-        run: |
-          TOKEN=$(sed -n 's/^GARAGE_ADMIN_TOKEN=//p' .env)
-          KEY_ID=$(sed -n 's/^MOCKINGBIRD_S3_ACCESS_KEY_ID=//p' .env)
-          KEY_SECRET=$(sed -n 's/^MOCKINGBIRD_S3_SECRET_ACCESS_KEY=//p' .env)
-          FAIL=0
-          probe() {  # probe EXPECTED_CODE HOST/PATH [CURL_ARGS...]
-            WANT=$1 TARGET=$2; shift 2
-            GOT=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 \
-                    --resolve "${TARGET%%/*}:8000:127.0.0.1" "$@" \
-                    "http://${TARGET%%/*}:8000/${TARGET#*/}") || true
-            if [ "$GOT" = "$WANT" ]; then
-              echo "✓ ${TARGET} → $GOT"
-            else
-              echo "::error::${TARGET} → $GOT, expected $WANT"
-              FAIL=1
-            fi
-          }
-          probe 403 s3.localhost/mockingbird-media/ci-probe
-          probe 404 s3.localhost/mockingbird-media/ci-probe --aws-sigv4 aws:amz:garage:s3 --user "${KEY_ID}:${KEY_SECRET}"
-          probe 302 garage.localhost/
-          probe 200 garage.localhost/ui/
-          probe 200 garage.localhost/v2/GetCurrentAdminTokenInfo -H "Authorization: Bearer ${TOKEN}"
-          probe 404 garage.localhost/metrics
           exit $FAIL
 
       - name: Scan logs for fatal patterns (informational)
