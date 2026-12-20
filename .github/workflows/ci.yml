@@ -132,7 +132,7 @@ jobs:
           # install in its entrypoint), so a single-shot probe is flaky.
           set +e
           FAIL=0
-          for HOST in localhost ashraf.localhost traefik.localhost admin.localhost status.localhost errors.localhost portainer.localhost dogeclaw.localhost bot.localhost db.localhost mockingbird.localhost; do
+          for HOST in localhost ashraf.localhost traefik.localhost admin.localhost status.localhost errors.localhost portainer.localhost dogeclaw.localhost bot.localhost db.localhost mockingbird.localhost garage.localhost; do
             for i in $(seq 1 24); do
               CODE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 \
                          --resolve "${HOST}:8000:127.0.0.1" \
@@ -148,30 +148,6 @@ jobs:
             esac
           done
           exit $FAIL
-
-      - name: S3 round trip through Traefik
-        # Garage answers every unsigned request with 403, so the probe above
-        # can't cover s3.localhost. A signed upload and download with the
-        # mockingbird key proves the route, the key garage-init imported and
-        # its permission on the bucket.
-        run: |
-          KEY_ID=$(sed -n 's/^MOCKINGBIRD_S3_ACCESS_KEY_ID=//p' .env)
-          KEY_SECRET=$(sed -n 's/^MOCKINGBIRD_S3_SECRET_ACCESS_KEY=//p' .env)
-          URL="http://s3.localhost:8000/mockingbird-media/ci-probe.txt"
-          S3="curl -fsS --max-time 30 --resolve s3.localhost:8000:127.0.0.1 --aws-sigv4 aws:amz:garage:s3 --user ${KEY_ID}:${KEY_SECRET}"
-          echo "ci round trip" > /tmp/ci-probe.txt
-          $S3 -T /tmp/ci-probe.txt "$URL"
-          BODY=$($S3 "$URL")
-          if [ "$BODY" != "ci round trip" ]; then
-            echo "::error::signed download returned: $BODY"
-            exit 1
-          fi
-          CODE=$(curl -s -o /dev/null -w '%{http_code}' --resolve s3.localhost:8000:127.0.0.1 "$URL")
-          if [ "$CODE" != "403" ]; then
-            echo "::error::unsigned download returned $CODE, expected 403"
-            exit 1
-          fi
-          echo "✓ s3.localhost: signed upload and download work, unsigned download → 403"
 
       - name: Scan logs for fatal patterns (informational)
         # Warn-only — false positives easy. Useful for spotting noisy

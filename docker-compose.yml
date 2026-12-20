@@ -99,6 +99,9 @@ services:
     labels:
       - "traefik.enable=true"
       - "traefik.http.services.garage.loadbalancer.server.port=3900"
+      # Admin API and Garage's built-in web UI (/ui/). Two services on one
+      # container: every router must name its service.
+      - "traefik.http.services.garage-admin.loadbalancer.server.port=3903"
       - "traefik.docker.network=nullspace_public-web"
     networks:
       - public-web

@@ -54,6 +54,7 @@ All public hostnames derive from `${DOMAIN}` in `.env` (default `datenflow.de`).
 | Portainer | `portainer.${DOMAIN}` | Docker management UI (basic auth) |
 | DbGate | `db.${DOMAIN}` | Web database client (own login: `DBGATE_LOGIN` / `DBGATE_PASSWORD`, required in prod) |
 | Garage | `s3.${DOMAIN}` | S3-compatible object storage for files the apps keep for a limited time (see [Object storage](#object-storage-garage)) |
+| Garage Web Admin | `garage.${DOMAIN}` | Garage's built-in UI for buckets, keys and the cluster (login with the admin token) |
 | Watchtower | (internal only) | Pulls new GHCR images for services labelled `com.centurylinklabs.watchtower.enable=true`, every 60 s |
 
 ### Monitoring
@@ -113,7 +114,11 @@ Nothing is public. Every request needs the key's signature, so an app hands out 
 
 ### Administration
 
-`docker exec garage /garage <command>`, for example `bucket list`, `bucket info mockingbird-media`, `key list`. Change buckets through `scripts/garage-buckets.json` rather than by hand, so the next deploy keeps the change.
+`https://garage.${DOMAIN}` (dev: `http://garage.localhost:8000`) opens Garage's built-in web UI. Log in with `GARAGE_ADMIN_TOKEN` from `.env`, or create a token with fewer rights and an expiry date on its *Admin tokens* page. The UI has no basic auth in front, because it sends the token as `Authorization: Bearer` and the browser then sends no basic auth credentials. The token is the only protection, so keep it long and random. The metrics endpoint requires a token (`metrics_require_token` in `services/garage/garage.toml`).
+
+On the server: `docker exec garage /garage <command>`, for example `bucket list`, `bucket info mockingbird-media`, `key list`.
+
+Change buckets through `scripts/garage-buckets.json`, not in the UI or the CLI, so the next deploy keeps the change: `garage-init` sets quota, lifecycle rules and key permissions again on every `up`.
 
 Limits to know:
 - One node, one copy. The volumes are not backed up (see [Backups](#backups)); use Garage only for files that may be lost.
@@ -248,6 +253,8 @@ Add to `/etc/hosts`:
 127.0.0.1  ashraf.localhost
 127.0.0.1  bot.localhost
 127.0.0.1  mockingbird.localhost
+127.0.0.1  s3.localhost
+127.0.0.1  garage.localhost
 ```
 
 Services run on `*.localhost:8000` (HTTP, no basic auth); Datenflow is on plain `localhost:8000`. Dev also starts a `mail` container (mailpit) that catches Datenflow's mail; its UI is at `http://localhost:8025`.

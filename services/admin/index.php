@@ -381,6 +381,7 @@ $stats = [
             ['name' => 'Traefik',   'sub' => 'traefik.',   'desc' => 'Reverse proxy',     'type' => 'infra', 'icon' => '&#9881;'],
             ['name' => 'Portainer', 'sub' => 'portainer.', 'desc' => 'Docker management', 'type' => 'infra', 'icon' => '&#9638;'],
             ['name' => 'DbGate',    'sub' => 'db.',        'desc' => 'Database client',   'type' => 'infra', 'icon' => '&#128452;'],
+            ['name' => 'Garage',    'sub' => 'garage.',    'desc' => 'Object storage',    'type' => 'infra', 'icon' => '&#128230;', 'path' => '/ui/'],
         ],
         'Monitoring' => [
             ['name' => 'Uptime Kuma', 'sub' => 'status.', 'desc' => 'Uptime monitoring', 'type' => 'monitor', 'icon' => '&#9829;'],
@@ -437,7 +438,7 @@ $stats = [
             <div class="section-title"><?= $title ?></div>
             <div class="cards">
                 <?php foreach ($services as $s):
-                    $url = "{$scheme}://{$s['sub']}{$domain}{$port}";
+                    $url = "{$scheme}://{$s['sub']}{$domain}{$port}" . ($s['path'] ?? '');
                 ?>
                 <a href="<?= $url ?>" target="_blank" class="card card-<?= $s['type'] ?>">
                     <div class="icon icon-<?= $s['type'] ?>"><?= $s['icon'] ?></div>

@@ -20,6 +20,9 @@ rpc_public_addr = "127.0.0.1:3901"
 s3_region = "garage"
 api_bind_addr = "0.0.0.0:3900"
 
-# Internal only: garage-init and `docker exec garage /garage ...` use it.
+# Admin API and web UI. garage-init calls it, and Traefik routes it to
+# garage.${DOMAIN}, where the admin token is the login.
 [admin]
 api_bind_addr = "0.0.0.0:3903"
+# Without this, /metrics answers without a token on a public port.
+metrics_require_token = true
