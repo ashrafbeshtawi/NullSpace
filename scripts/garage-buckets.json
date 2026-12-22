@@ -2,6 +2,7 @@
   {
     "bucket": "mockingbird-media",
     "keyEnv": "MOCKINGBIRD_S3",
+    "expireDays": 7,
     "maxSizeGiB": 50
   }
 ]

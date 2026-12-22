@@ -80,7 +80,7 @@ garage-init ──admin API, on every `up`──▶ buckets, keys, quotas, lifec
 `scripts/garage-buckets.json` lists the buckets. `garage-init` applies the list on every `docker compose up`, like `postgres-init` for databases:
 
 ```json
-{ "bucket": "mockingbird-media", "keyEnv": "MOCKINGBIRD_S3", "maxSizeGiB": 50 }
+{ "bucket": "mockingbird-media", "keyEnv": "MOCKINGBIRD_S3", "expireDays": 7, "maxSizeGiB": 50 }
 ```
 
 For each entry it creates the bucket, imports the key from `<keyEnv>_ACCESS_KEY_ID` / `<keyEnv>_SECRET_ACCESS_KEY` in `.env`, gives that key read and write access to the bucket, sets the size quota and the lifecycle rules: files are deleted `expireDays` after upload (leave it out to keep them), unfinished multipart uploads after one day. Removing an entry does not delete its bucket or key.
@@ -112,7 +112,7 @@ Change buckets through `scripts/garage-buckets.json`, not in the UI or the CLI, 
 
 Limits to know:
 - One node, one copy. The volumes are not backed up (see [Backups](#backups)); use Garage only for files that may be lost.
-- A lifecycle rule deletes a file after `expireDays` even if the app still refers to it. `mockingbird-media` has none: Mockingbird keeps files that drafts still use and deletes the rest itself.
+- A lifecycle rule deletes a file after `expireDays` even if the app still refers to it.
 - A key's secret can't change. To rotate one, delete the key (`docker exec garage /garage key delete --yes <key id>`), put the new secret in `.env` and redeploy; `garage-init` stops with that hint if the secrets differ.
 
 ## DogeClaw Agent
