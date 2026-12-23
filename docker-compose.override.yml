@@ -50,9 +50,9 @@ services:
   garage:
     labels:
       - "traefik.enable=true"
-      - "traefik.http.routers.garage.rule=Host(`s3.localhost`)"
-      - "traefik.http.routers.garage.entrypoints=web"
-      - "traefik.http.services.garage.loadbalancer.server.port=3900"
+      - "traefik.http.routers.garage-admin.rule=Host(`garage.localhost`)"
+      - "traefik.http.routers.garage-admin.entrypoints=web"
+      - "traefik.http.routers.garage-admin.service=garage-admin"
 
   admin:
     environment:
