@@ -53,8 +53,7 @@ All public hostnames derive from `${DOMAIN}` in `.env` (default `datenflow.de`).
 | Traefik | `traefik.${DOMAIN}` | Reverse proxy dashboard (basic auth) |
 | Portainer | `portainer.${DOMAIN}` | Docker management UI (basic auth) |
 | DbGate | `db.${DOMAIN}` | Web database client (own login: `DBGATE_LOGIN` / `DBGATE_PASSWORD`, required in prod) |
-| Garage | `s3.${DOMAIN}` | S3-compatible object storage for files the apps keep for a limited time (see [Object storage](#object-storage-garage)) |
-| Garage Web Admin | `garage.${DOMAIN}` | Garage's built-in UI for buckets, keys and the cluster (login with the admin token) |
+| Garage Web Admin | `garage.${DOMAIN}` | Garage's built-in UI for buckets, keys and the cluster (login with the admin token, see [Object storage](#object-storage-garage)) |
 | Watchtower | (internal only) | Pulls new GHCR images for services labelled `com.centurylinklabs.watchtower.enable=true`, every 60 s |
 
 ### Monitoring
@@ -79,9 +78,8 @@ Public sign-up is off (`ENABLE_USER_REGISTRATION=False`, `ENABLE_ORGANIZATION_CR
 [Garage](https://garagehq.deuxfleurs.fr/) is a small S3-compatible object store. Apps use it for files they keep for a limited time, for example uploaded media that a social network fetches later. It runs as one node with one copy of each file (`services/garage/garage.toml`).
 
 ```
+TikTok / Instagram ──▶ mockingbird.${DOMAIN}/media/<id>.<ext> ──▶ app
 app ──S3 (key from .env)──▶ garage:3900 ──▶ garage_data volume
-                                 ▲
-TikTok / Instagram ──presigned link──▶ s3.${DOMAIN} (Traefik)
 garage-init ──admin API, on every `up`──▶ buckets, keys, quotas, lifecycle rules
 ```
 
@@ -105,12 +103,12 @@ For each entry it creates the bucket, imports the key from `<keyEnv>_ACCESS_KEY_
 
 | Setting | Value |
 |---------|-------|
-| Endpoint | `http://garage:3900` inside the Docker network, `https://s3.${DOMAIN}` from outside |
+| Endpoint | `http://garage:3900`, inside the Docker network only |
 | Region | `garage` |
 | Addressing | path-style (`forcePathStyle: true` in the AWS JS SDK) |
 | Credentials | the app's `<APP>_S3_ACCESS_KEY_ID` / `<APP>_S3_SECRET_ACCESS_KEY` |
 
-Nothing is public. Every request needs the key's signature, so an app hands out files as presigned links. Create them with the `https://s3.${DOMAIN}` endpoint, because the signature covers the host. They can last at most 7 days, so create them when a link is needed, not when the file is uploaded.
+The S3 port has no public route. An app takes uploads and serves files through its own routes, so it decides who may upload, and links point to its own domain. Mockingbird does this at `mockingbird.${DOMAIN}/media/<id>.<ext>` (TikTok only pulls from verified domains).
 
 ### Administration
 
@@ -253,7 +251,6 @@ Add to `/etc/hosts`:
 127.0.0.1  ashraf.localhost
 127.0.0.1  bot.localhost
 127.0.0.1  mockingbird.localhost
-127.0.0.1  s3.localhost
 127.0.0.1  garage.localhost
 ```
 
