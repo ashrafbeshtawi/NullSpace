@@ -13,6 +13,8 @@ services:
       - "--certificatesresolvers.letsencrypt.acme.email=beshtawi.ashraf@gmail.com"
       - "--certificatesresolvers.letsencrypt.acme.storage=/letsencrypt/acme.json"
       - "--certificatesresolvers.letsencrypt.acme.httpchallenge.entrypoint=web"
+      - "--accesslog=true"
+      - "--accesslog.filepath=/var/log/traefik/access.log"
     labels:
       - "traefik.enable=true"
       - "traefik.http.routers.traefik.rule=Host(`traefik.${DOMAIN}`)"
@@ -138,6 +140,28 @@ services:
       - "traefik.http.routers.admin.tls.certresolver=letsencrypt"
       - "traefik.http.routers.admin.middlewares=auth"
       - "traefik.http.services.admin.loadbalancer.server.port=80"
+
+  goaccess:
+    command:
+      - /var/log/traefik/access.log
+      - --log-format=TRAEFIKCLF
+      - --output=/report/index.html
+      - --html-report-title=NullSpace traffic
+      - --real-time-html
+      - --ws-url=wss://admin.${DOMAIN}:443/traffic-ws
+      - --origin=https://admin.${DOMAIN}
+      - --anonymize-ip
+      - --persist
+      - --restore
+      - --db-path=/data
+      - --keep-last=90
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.goaccess.rule=Host(`admin.${DOMAIN}`) && PathPrefix(`/traffic-ws`)"
+      - "traefik.http.routers.goaccess.entrypoints=websecure"
+      - "traefik.http.routers.goaccess.tls.certresolver=letsencrypt"
+      - "traefik.http.routers.goaccess.middlewares=auth"
+      - "traefik.http.services.goaccess.loadbalancer.server.port=7890"
 
   dogeclaw:
     environment:

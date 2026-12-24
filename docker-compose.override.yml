@@ -8,6 +8,8 @@ services:
       - "--providers.docker=true"
       - "--providers.docker.exposedbydefault=false"
       - "--entrypoints.web.address=:80"
+      - "--accesslog=true"
+      - "--accesslog.filepath=/var/log/traefik/access.log"
     ports:
       - "8000:80"
       - "8080:8080"
@@ -64,6 +66,26 @@ services:
       - "traefik.http.routers.admin.rule=Host(`admin.localhost`)"
       - "traefik.http.routers.admin.entrypoints=web"
       - "traefik.http.services.admin.loadbalancer.server.port=80"
+
+  goaccess:
+    command:
+      - /var/log/traefik/access.log
+      - --log-format=TRAEFIKCLF
+      - --output=/report/index.html
+      - --html-report-title=NullSpace traffic
+      - --real-time-html
+      - --ws-url=ws://admin.localhost:8000/traffic-ws
+      - --origin=http://admin.localhost:8000
+      - --anonymize-ip
+      - --persist
+      - --restore
+      - --db-path=/data
+      - --keep-last=90
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.goaccess.rule=Host(`admin.localhost`) && PathPrefix(`/traffic-ws`)"
+      - "traefik.http.routers.goaccess.entrypoints=web"
+      - "traefik.http.services.goaccess.loadbalancer.server.port=7890"
 
   dogeclaw:
     labels:

@@ -54,8 +54,15 @@ All public hostnames derive from `${DOMAIN}` in `.env` (default `datenflow.de`).
 |---------|-----|-------------|
 | Uptime Kuma | `status.${DOMAIN}` | Uptime monitoring & status page |
 | GlitchTip | `errors.${DOMAIN}` | Sentry-compatible error tracking |
+| GoAccess | `admin.${DOMAIN}/traffic/` | Live traffic analytics for every site, from Traefik's access log |
 
 GlitchTip has one project per app (`dogeclaw`, `telebot`, `mockingbird`, `datenflow`, `portfolio`). Each app reads its DSN from `SENTRY_DSN`, which compose fills from the matching `<APP>_SENTRY_DSN` in `.env`; leave a value empty to disable reporting for that app. Use the internal host form (`http://<key>@glitchtip:8000/<id>`) so events stay on the Docker network.
+
+GoAccess reads Traefik's access log and writes its report into the admin panel (same basic auth); the page gets live updates over a WebSocket at `admin.${DOMAIN}/traffic-ws`. IPs are anonymized before they are stored, and stats are kept for 90 days in the `goaccess_data` volume. Traefik's raw log keeps full IPs and never rotates itself, so clear it daily from the host's root crontab (GoAccess has to be stopped while the log is cleared, or it stops counting):
+
+```bash
+0 4 * * * docker stop goaccess && docker exec traefik truncate -s 0 /var/log/traefik/access.log; docker start goaccess
+```
 
 Public sign-up is off (`ENABLE_USER_REGISTRATION=False`, `ENABLE_ORGANIZATION_CREATION=False`): `errors.${DOMAIN}` is reachable from the internet and the apps need no account to send events. Existing accounts and invites keep working. On a fresh install, create the first user with `docker exec -it glitchtip ./manage.py createsuperuser`, then invite others from the organization settings.
 
@@ -306,6 +313,7 @@ Explicitly **not** backed up — recoverable by other means:
 - `ollama_data` (re-pull models via `ollama pull`)
 - `redis_data` (cache)
 - `portainer_data` (reconfigure in minutes)
+- `traefik_logs`, `goaccess_data`, `traffic_report` (traffic stats; losing them only resets the history)
 - `garage_meta`, `garage_data` (object storage for files the apps keep for a limited time; lifecycle rules delete them anyway)
 - Source code / container images (already on GitHub / GHCR)
 

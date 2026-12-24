@@ -10,6 +10,8 @@ services:
       - "--providers.docker.exposedbydefault=false"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
+      # Access log (enabled in the override/prod command) for goaccess.
+      - traefik_logs:/var/log/traefik
     networks:
       - public-web
 
@@ -275,9 +277,33 @@ services:
       # the Linux VM (not the Mac), so dev values are the VM's, not the host's.
       - /proc:/host/proc:ro
       - /sys:/host/sys:ro
+      # goaccess's traffic report, served at admin.${DOMAIN}/traffic/.
+      - traffic_report:/var/www/html/traffic:ro
     labels:
       - "traefik.enable=true"
       - "traefik.http.services.admin.loadbalancer.server.port=80"
+    networks:
+      - public-web
+
+  # GoAccess — traffic analytics from Traefik's access log. Writes the report
+  # page into traffic_report (served by admin, behind its basic auth) and
+  # pushes live updates over a WebSocket on :7890, which Traefik routes at
+  # admin.${DOMAIN}/traffic-ws. The command (with the env-specific WebSocket
+  # URL) lives in the override/prod files. Stats persist in goaccess_data,
+  # so the raw log can be truncated without losing history.
+  goaccess:
+    image: allinurl/goaccess:1.13.1
+    container_name: goaccess
+    restart: unless-stopped
+    volumes:
+      - traefik_logs:/var/log/traefik:ro
+      - traffic_report:/report
+      - goaccess_data:/data
+    depends_on:
+      - traefik
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.services.goaccess.loadbalancer.server.port=7890"
     networks:
       - public-web
 
@@ -513,3 +539,6 @@ volumes:
   dbgate_data:
   garage_meta:
   garage_data:
+  traefik_logs:
+  traffic_report:
+  goaccess_data:
