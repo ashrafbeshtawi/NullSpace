@@ -386,6 +386,7 @@ $stats = [
         'Monitoring' => [
             ['name' => 'Uptime Kuma', 'sub' => 'status.', 'desc' => 'Uptime monitoring', 'type' => 'monitor', 'icon' => '&#9829;'],
             ['name' => 'GlitchTip', 'sub' => 'errors.', 'desc' => 'Error tracking', 'type' => 'monitor', 'icon' => '&#9888;'],
+            ['name' => 'Traffic', 'sub' => 'admin.', 'desc' => 'Visitor analytics', 'type' => 'monitor', 'icon' => '&#128200;', 'path' => '/traffic/'],
         ],
     ];
     ?>

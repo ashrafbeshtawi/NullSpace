@@ -233,6 +233,7 @@ http://traefik.localhost:8000           Traefik dashboard (no auth in dev)
 http://portainer.localhost:8000         Portainer
 http://status.localhost:8000            Uptime Kuma
 http://errors.localhost:8000            GlitchTip
+http://admin.localhost:8000/traffic/    GoAccess (traffic)
 http://localhost:8000                   Main site
 http://localhost:8080                   Traefik insecure dashboard
 ```
@@ -249,6 +250,7 @@ https://traefik.${DOMAIN}          Traefik (basic auth)
 https://portainer.${DOMAIN}        Portainer
 https://status.${DOMAIN}           Uptime Kuma
 https://errors.${DOMAIN}           GlitchTip
+https://admin.${DOMAIN}/traffic/   GoAccess (traffic)
 ```
 
 ## Ports
