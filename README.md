@@ -58,10 +58,11 @@ All public hostnames derive from `${DOMAIN}` in `.env` (default `datenflow.de`).
 
 GlitchTip has one project per app (`dogeclaw`, `telebot`, `mockingbird`, `datenflow`, `portfolio`). Each app reads its DSN from `SENTRY_DSN`, which compose fills from the matching `<APP>_SENTRY_DSN` in `.env`; leave a value empty to disable reporting for that app. Use the internal host form (`http://<key>@glitchtip:8000/<id>`) so events stay on the Docker network.
 
-GoAccess reads Traefik's access log and writes its report into the admin panel (same basic auth); the page gets live updates over a WebSocket at `admin.${DOMAIN}/traffic-ws`. IPs are anonymized before they are stored, and stats are kept for 90 days in the `goaccess_data` volume. Traefik's raw log keeps full IPs and never rotates itself, so clear it daily from the host's root crontab (GoAccess has to be stopped while the log is cleared, or it stops counting):
+GoAccess reads Traefik's access log and writes its report into the admin panel (same basic auth); the page gets live updates over a WebSocket at `admin.${DOMAIN}/traffic-ws`. IPs are anonymized before they are stored, and stats are kept for 90 days in the `goaccess_data` volume. Traefik's raw log keeps full IPs and never rotates itself, so `bin/clear-access-log.sh` clears it daily from the host's root crontab. It stops GoAccess, truncates the log and starts GoAccess again (if the log were cleared while GoAccess runs, it would stop counting); if GoAccess can't be stopped, the log is left alone and the script exits non-zero. The raw log then never holds more than a day of full IPs:
 
 ```bash
-0 4 * * * docker stop goaccess && docker exec traefik truncate -s 0 /var/log/traefik/access.log; docker start goaccess
+sudo crontab -e
+# add: 0 4 * * * /opt/NullSpace/bin/clear-access-log.sh >> /var/log/nullspace-access-log.log 2>&1
 ```
 
 Public sign-up is off (`ENABLE_USER_REGISTRATION=False`, `ENABLE_ORGANIZATION_CREATION=False`): `errors.${DOMAIN}` is reachable from the internet and the apps need no account to send events. Existing accounts and invites keep working. On a fresh install, create the first user with `docker exec -it glitchtip ./manage.py createsuperuser`, then invite others from the organization settings.
@@ -408,6 +409,7 @@ NullSpace/
 │   ├── restore-postgres.sh         # replay a local pg dump
 │   ├── restore-offsite.sh          # list / check / restore from the B2 repo
 │   ├── cleanup.sh                  # docker image + builder prune
+│   ├── clear-access-log.sh         # daily: clear Traefik's access log (full IPs)
 │   ├── renew-certs.sh              # nudge traefik to retry Let's Encrypt
 │   ├── shell.sh                    # docker compose exec wrapper
 │   └── fix-docker-api.sh           # one-shot Docker 26+ min-API-version workaround
